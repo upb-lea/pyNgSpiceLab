@@ -8,13 +8,15 @@ Finally, it handles the simulation runs.
 # python libraries
 import logging
 from pathlib import Path
+from typing import Optional
 
 # 3rd party libraries
 
 # own libraries
 from .circuit_handler import CircuitHandler
-from .trigger_handler import TriggerHandler
+from .trigger_handler import TriggerHandler, TriggerCondition
 from .ngspice_wrapper import NgspiceWrapper
+from .dtos import TriggerDto
 
 # configure root logger
 logging.basicConfig(level=logging.INFO)
@@ -25,15 +27,33 @@ class SimulationHandler:
 
     _circuit_handler: CircuitHandler  # CircuitHandler object allowing communication with CircuitHandler module
     _ngspice: NgspiceWrapper  # NgspiceWrapper object allowing communication with ngspice_wrapper library
+    _result_directory: Path
+    _prepared_triggers: dict[int, TriggerCondition]
+    _available_signals: list[str]
 
-    def __init__(self, circuit_handler: CircuitHandler):
+    def __init__(self, results_dir: Path):
         """Initialize the member variables of the SimulationHandler class."""
-        self._circuit_handler = circuit_handler
+        self._circuit_handler = CircuitHandler()
         self._ngspice = NgspiceWrapper()
 
         # Create a 'results' directory in the current working directory.
-        self._result_directory = Path.cwd() / "results"
+        self._result_directory = results_dir
         self._result_directory.mkdir(parents=True, exist_ok=True)
+
+        self._prepared_triggers = {}
+        self._available_signals = []
+
+    def set_circuit_handler(self, circuit_handler: "CircuitHandler") -> None:
+        """
+        Set the circuit handler that this simulation handler communicates with.
+
+        The handler is set after construction, not in the constructor, because
+        SimulationHandler and CircuitHandler depend on each other and cannot both be passed in at creation time.
+
+        :param circuit_handler: Circuit handler used to request circuit and configuration information
+        :type circuit_handler: CircuitHandler
+        """
+        self._circuit_handler = circuit_handler
 
     def start_simulation_process(self, config_number: int) -> None:
         """
@@ -56,9 +76,17 @@ class SimulationHandler:
 
         # Check if dynamic stopping of simulation is enabled
         if config_info.trigger_condition is not None:
-            self._trigger_handler = TriggerHandler(config_info.trigger_condition, self._ngspice)
+
+            trigger_condition = self._prepared_triggers.get(config_number)
+
+            if trigger_condition is None:
+                raise RuntimeError(f"Trigger for configuration {config_number} was not prepared during circuit initialization.")
+
+            self._trigger_handler = TriggerHandler(trigger_condition, self._ngspice)
+
             self._ngspice._on_data_user_cb = self._trigger_handler.on_simulation_data
         else:
+            self._trigger_handler = None
             self._ngspice._on_data_user_cb = None
 
         # Set P-Spice behavior to avoid file path case sensitivity issue
@@ -105,3 +133,35 @@ class SimulationHandler:
         self._ngspice.command(f"write {raw_file}")
 
         return Path(raw_file)
+
+    def prepare_trigger(self, config_number: int, trigger_condition: Optional[TriggerDto]) -> None:
+        """
+        Prepare and validate the trigger condition for a configuration.
+
+        Creates the appropriate trigger condition using the user-provided trigger
+        input and stores the validated trigger condition for later use during
+        simulation.
+
+        :param config_number: Configuration number associated with the trigger.
+        :type config_number: int
+        :param trigger_condition: User-provided trigger input containing the trigger
+            type and condition string. None if no trigger is specified.
+        :type trigger_condition: Optional[TriggerDto]
+        :raises ValueError: If the trigger type is unknown or the condition string
+            or signal is invalid.
+        """
+        if trigger_condition is None:
+            return None  # no trigger given, the simulation runs for the full sim_time
+
+        prepared_trigger = TriggerHandler.select_trigger_type(trigger_condition)
+
+        self._prepared_triggers[config_number] = prepared_trigger
+
+    def set_available_signals(self, signals: list[str]) -> None:
+        """Set the signals available in the initialized circuit.
+
+        :param signals: List of available circuit signals.
+        :type signals: list[str]
+        """
+        self._available_signals = signals
+        TriggerCondition.set_available_signals(signals)

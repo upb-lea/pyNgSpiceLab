@@ -10,7 +10,7 @@ from pathlib import Path
 from pysignalscope import Scope
 
 # own libraries
-from pyngspicelab import ConfigInfoDto, UserRequestDto, SessionHandler, ResultHandler
+from pyngspicelab import ConfigInfoDto, UserRequestDto, TriggerDto, SessionHandler, ResultHandler
 
 # Project root folder path
 WORKING_DIRECTORY = Path(__file__).resolve().parent
@@ -20,6 +20,9 @@ CIRCUIT_DIR = WORKING_DIRECTORY / "user_defined_circuits"
 
 # Component model library path
 LIBRARY_DIR = WORKING_DIRECTORY / "libraries"
+
+RESULTS_DIR = WORKING_DIRECTORY / "results"
+RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
 # User request declaration
 request = UserRequestDto(
@@ -53,11 +56,11 @@ request = UserRequestDto(
             voltage_sources={"VHS1": "PULSE(0 6 40n 2n 2n 1.739290u 3.486580u)", "VLS1": "PULSE(0 6 1.803290u 2n 2n 1.703290u 3.486580u)"},
             sim_time_step="50n",
             sim_time="1000u",
-            # trigger_condition="load range < 0.2 0.000010"
-            trigger_condition="load range < 3.5 0.000010"
-            # trigger_condition="load rising 11"
-            # trigger_condition="load > 5"
-            # trigger_condition="load avg > 11 0.000010"
+            trigger_condition=TriggerDto("sliding_window", "range(v(load), 0.000010) < 3.5")
+            # trigger_condition = TriggerDto("sliding_window", "range(v(load), 0.000010) < 0.2")
+            # trigger_condition = TriggerDto("crossing", "v(load) = 11 rising")
+            # trigger_condition = TriggerDto("threshold", "v(load) > 5")
+            # trigger_condition = TriggerDto("sliding_window", "avg(v(load), 0.000010) > 11")
         ),
         ConfigInfoDto(
             config_parameters={"rLoad": "8", "C2": "2u", "R1": "5.1"},
@@ -65,8 +68,7 @@ request = UserRequestDto(
             voltage_sources={"VHS1": "PULSE(0 6 40n 2n 2n 1.739290u 3.486580u)", "VLS1": "PULSE(0 6 1.803290u 2n 2n 1.703290u 3.486580u)"},
             sim_time_step="50n",
             sim_time="1000u",
-            trigger_condition="load falling 26"
-            # trigger_condition="load > 10"
+            trigger_condition=TriggerDto("crossing", "v(load) = 26 falling")
         )
         # ConfigInfoDto(
         #     config_parameters={"RLoAd": "25", "C2": "10u"},
@@ -80,13 +82,11 @@ request = UserRequestDto(
 
 """Main workflow program"""
 
-session = SessionHandler()
+session = SessionHandler(RESULTS_DIR)
 session.start_workflow(request)
 
 # View results of completed simulations
-results_path = WORKING_DIRECTORY / "results"
-results_path.mkdir(parents=True, exist_ok=True)
-handler = ResultHandler(results_path)
+handler = ResultHandler(RESULTS_DIR)
 
 a = handler.load_run("test_circuit", 1)
 b = handler.load_run("test_circuit", 2)

@@ -6,11 +6,12 @@ It keeps track of important information about the circuit configurations and can
 """
 
 # python libraries
+from __future__ import annotations
 import os
 import logging
 import shutil
 from textwrap import dedent
-from typing import List
+from typing import List, TYPE_CHECKING
 from pathlib import Path
 
 # 3rd party libraries
@@ -23,16 +24,36 @@ from .dtos import ConfigInfoDto, UserRequestDto
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# Avoid circular import between CircuitHandler and SimulationHandler at runtime.
+if TYPE_CHECKING:
+    from .simulation_handler import SimulationHandler
+
 class CircuitHandler:
     """Class that handles circuit initialization and configuration information management."""
 
     _circuit_info: List[ConfigInfoDto]  # contains all the circuit's configurations information
     _schematic_file_path: Path  # the original user provided circuit schematic file path
+    _simulation_handler: SimulationHandler
+    _available_signals: List[str]  # Possible signal names available during simulation
 
     def __init__(self):
         """Initialize the member variables of the CircuitHandler class."""
         self._circuit_info = []
         self._schematic_file_path = Path("")
+        self._simulation_handler = None
+        self._available_signals = []
+
+    def set_simulation_handler(self, simulation_handler: SimulationHandler) -> None:
+        """
+        Set the simulation handler that this circuit handler communicates with.
+
+        The handler is set after construction, not in the constructor, because
+        SimulationHandler and CircuitHandler depend on each other and cannot both be passed in at creation time.
+
+        :param simulation_handler: Simulation handler used for the simulation API (e.g. 'prepare_trigger')
+        :type simulation_handler: SimulationHandler
+        """
+        self._simulation_handler = simulation_handler
 
     def initialize_circuit(self, request: UserRequestDto) -> bool:
         """
@@ -101,7 +122,7 @@ class CircuitHandler:
 
     def _validate_configs(self, config_params_list: List[ConfigInfoDto], schematic_file_path: Path) -> bool:
         """
-        Validate component and voltage source names and values in all configurations.
+        Validate component, voltage source names, trigger condition and the values in all configurations.
 
         :param config_params_list: List of configurations provided by the user.
         :type config_params_list: List[ConfigInfoDto]
@@ -119,6 +140,7 @@ class CircuitHandler:
 
         # Uppercase all netlist component names for case-insensitive comparison
         all_components_upper = [str(item).upper() for item in editor.get_components()]
+        all_node_upper = [str(item).upper() for item in editor.get_all_nodes()]
 
         for config in config_params_list:
             # (dictionary, label, is_source) for each group to validate
@@ -163,8 +185,44 @@ class CircuitHandler:
                             f"Value for '{ref}' must be strictly greater than 0. Got '{numeric_val}'"
                         )
 
+            # Create available signals
+            self._available_signals = self._get_available_signals(all_node_upper, all_components_upper)
+
+            # Pass available signals to SimulationHandler
+            self._simulation_handler.set_available_signals(self._available_signals)
+
+            # Validate the trigger condition using API from SimulationHandler
+            if config.trigger_condition:
+                if config.config_number is None:
+                    raise ValueError("Configuration number cannot be None.")
+                try:
+                    self._simulation_handler.prepare_trigger(config.config_number, config.trigger_condition)
+                except ValueError as e:
+                    raise ValueError(f"Configuration number: {config.config_number}: {e}") from None
+                        
         return True
 
+    def _get_available_signals(self, node_names: List[str], component_names: List[str]) -> List[str]:
+        """
+        Generate the list of available simulation signals from the netlist.
+
+        :param node_names: List of node names extracted from the netlist.
+        :type node_names: List[str]
+        :param component_names: List of component names extracted from the netlist.
+        :type component_names: List[str]
+        :return: List of possible simulation signal names, including nodal voltages
+            and component currents.
+        :rtype: List[str]
+        """
+        available_signals: List[str] = []
+
+        # Add nodal voltage signals
+        available_signals.extend(node.lower() for node in node_names)
+
+        # Add component current signals
+        available_signals.extend(f"@{component.lower()}[i]" for component in component_names)
+        return available_signals
+    
     def _adapt_schematic_file(self, config: ConfigInfoDto, lib_map: dict[str, dict[str, str]], schematic_file_path: Path) -> bool:
         """
         Copy the user's netlist, apply this configuration's changes to the copy, and update the ConfigInfoDto.

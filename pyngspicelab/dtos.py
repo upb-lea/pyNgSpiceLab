@@ -8,11 +8,38 @@ All circuit and simulation related DTOs
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from pathlib import Path
+from enum import Enum
 
 # 3rd party libraries
-import numpy as np
 
 # own libraries
+
+class TriggerTypeEnum(Enum):
+    """Enum for the different trigger condition types."""
+
+    # Basic threshold trigger condition
+    threshold = "threshold"
+
+    # Rising, falling or both crossing threshold trigger condition
+    crossing = "crossing"
+
+    # Sliding window steady state trigger condition
+    sliding_window = "sliding_window"
+
+@dataclass
+class TriggerDto:
+    """Contains the trigger condition given by the user."""
+
+    type: TriggerTypeEnum | str  # kind of trigger, selects the TriggerCondition class (e.g. "threshold")
+    condition: str  # condition text in the format of the chosen type (e.g. "v(out) > 1.5")
+
+    def __post_init__(self) -> None:
+        """
+        Convert the trigger type to the enum, so the user can pass either a string or the enum member.
+
+        :raises ValueError: If the trigger type is not one of the supported types
+        """
+        self.type = TriggerTypeEnum(self.type)  # accepts "threshold" (str) or enum
 
 @dataclass
 class ConfigInfoDto:
@@ -29,7 +56,7 @@ class ConfigInfoDto:
     circuit_name: Optional[str] = None  # name of the original schematic circuit file
     config_number: Optional[int] = None
     config_path: Optional[str] = None  # adapted schematic file path with adapter libraries for a configuration
-    trigger_condition: Optional[str] = None  # e.g., "v(out) > 3.3"; None means run to sim_time
+    trigger_condition: Optional[TriggerDto] = None  # e.g., ["threshold", "v(out) > 3.3"]; None means run to sim_time
     
     sim_type: Optional[str] = "tran"  # simulation type: Currently only supports 'Transient'
 
@@ -56,13 +83,3 @@ class UserRequestDto:
                 config.config_path = str(circuit_file)
 
         return self.configurations
-
-@dataclass
-class SignalSetDto:
-    """Neutral representation of the one time-series signal."""
-
-    circuit_name: str  # name of the original schematic circuit file
-    config_number: int
-    signals: dict[str, np.ndarray]  # name of the signal
-    units: dict[str, str]  # unit of the signal
-    time: np.ndarray

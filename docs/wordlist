@@ -53,6 +53,7 @@ init
 ngSpice
 cmd
 func
+arg
 
 str
 bool
@@ -63,6 +64,7 @@ PySignalScope
 RawRead
 Enum
 enum
+TODO
 
 UserRequestDto
 ConfigInfoDto
@@ -76,3 +78,4 @@ TriggerCondition
 WindowStatistic
 CrossDirection
 ComparisonOperator
+TriggerDto
