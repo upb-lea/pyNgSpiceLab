@@ -8,6 +8,7 @@ It communicates with other modules such as Circuit Handler, Simulation Handler, 
 # python libraries
 import logging
 from typing import List
+from pathlib import Path
 
 # 3rd party libraries
 
@@ -27,11 +28,19 @@ class SessionHandler:
     _circuit_handler: CircuitHandler
     _simulation_handler: SimulationHandler
     _result_handler: ResultHandler
+    _results_directory: Path
 
-    def __init__(self):
+    def __init__(self, results_dir: Path):
+
+        self._results_directory = results_dir
+
+        # Initialize the circuit and simulation handler objects
         self._circuit_handler = CircuitHandler()
-        # self._result_handler = ResultHandler()
-        self._simulation_handler = SimulationHandler(self._circuit_handler)
+        self._simulation_handler = SimulationHandler(self._results_directory)
+
+        # Enable bidirectional communication between CircuitHandler and SimulationHandler modules
+        self._circuit_handler.set_simulation_handler(self._simulation_handler)
+        self._simulation_handler.set_circuit_handler(self._circuit_handler)
 
     def start_workflow(self, request: UserRequestDto) -> None:
         """
