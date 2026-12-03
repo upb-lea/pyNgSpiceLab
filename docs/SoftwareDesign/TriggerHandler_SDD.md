@@ -57,7 +57,7 @@ The TriggerHandler works in the following way:
 4. If the condition is satisfied, the TriggerHandler writes a message to the log and requests the ngspice_wrapper to stop the simulation.
 SimulationHandler stays responsible for the overall simulation process. It waits until the simulation ends, whether the trigger stopped it or the simulation time ended, and then continues with the next step.
  
-A condition that uses several signals or a calculation on signals needs the SignalAlgebra module. {This module is described in its own document. The current trigger types observe one signal.}
+A condition that uses several signals or a calculation on signals needs the Math module. {This module is described in its own document. The current trigger types observe one signal.}
  
 ## TriggerHandler SDD Diagram
 
