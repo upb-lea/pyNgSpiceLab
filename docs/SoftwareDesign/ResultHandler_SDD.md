@@ -1,22 +1,40 @@
 # **ResultHandler: Software Design Document**
 
 ## **ResultHandler: Software Design Overview**
-The ResultHandler module manages the simulation results related functionalities. It helps the user review, analyze, and visualize the results. The results are stored in local storage as a raw file. The ResultHandler uses the third-party library `spicelib` to read these raw files easily.
+The ResultHandler module provides the result data requested by the user. It reads the result files that the simulator stored on the local storage and returns the requested signals in the data format of the `pySignalScope` library. The result files are read with the third-party library `spicelib`.
+
+## **Position within the Architecture**
+The ResultHandler is created and owned by the `SessionHandler`. The user and other modules of pyNgSpiceLab request results from the `SessionHandler`, which forwards the request to the ResultHandler.
+
+The ResultHandler communicates with:
+- **SessionHandler:** provides the storage location of the result files and the type of simulator that created them when the ResultHandler is set up. It also forwards the requests for results.
+- **Local storage:** the result files of the simulated circuit configurations are read from here.
+- **`spicelib`:** opens the result files and provides the time axis and the signal data.
+- **`pySignalScope`:** provides the data format in which the signals are returned.
+- **Math module:** calculates combinations of basic signals if the requester asks for them.
 
 ## **Description of the ResultHandler**
-The ResultHandler module is realized as a class. This module contains APIs that the user or other modules in pyNgSpiceLab use. The methods fulfill requirements such as extracting a signal from a saved result given a time range and the signal name, plotting the results, and converting the plot format to the standards of the `pySignalScope` library.
-The `ResultHandler` is implemented as a class that manages simulation results. The class maintains the information required to locate and access the result files associated with completed simulations. The `ResultHandler` provides a public interface for retrieving signal data and preparing data for visualization. The `ResultHandler` is initialized by the `SessionHandler` and made available to the modules that require access to simulation results.
+The ResultHandler is realized as a class. It is set up with the storage location of the result files and the type of simulator that created them. If the storage location does not exist, the setup is aborted with an error message.
+
+Every simulated configuration of a circuit has its own result file.
 
 ## **Accessing the results**
-The user accesses the results by calling the API method for reading the raw file. The `RawRead` class from the `spicelib` library helps read the raw files. The user provides the signal names and the time range to extract the part of interest.
-The plot method takes the same input from the user and generates and saves a graphical image. If the user prefers to use the `pySignalScope` module, the program also provides a method to convert the required results to the `pySignalScope` format. If the user is interested in signal combinations, the ResultHandler module uses the `SignalAlgebra` support module, which helps decompose the combination into base signals that can be processed further.
+Results are accessed in three steps:
 
-## **Representation of Results**
-The ResultHandler module maintains a DTO that represents the extracted signals. The DTO has the following structure:
-- SimulationResultDto
-  - time: a time array specifying the range of the required time signal (can be represented as a numpy array)
-  - signals: a dictionary with strings as keys and arrays as values (or strings as values and arrays as keys, as written). Each string represents the name of the signal and each array represents the chunk of data for the specified time signal.
+1. **Select a simulation result:** The requester names the circuit and the configuration of interest. The ResultHandler opens the matching result file and returns an identifier for this simulation result. This identifier is used in all following requests. If no matching result file exists, an error is reported.
+2. **Find the available signals:** For a selected simulation result, the ResultHandler lists all available signals, for example voltages and currents of the circuit. The time axis belongs to every signal and is therefore contained in each returned signal.
+3. **Request signals:** The requester asks for one signal or several signals at once, each defined by the simulation result and the signal name. The ResultHandler returns them in the order of the request. If the requested simulation result was not selected before, an error is reported.
+
+If the requester asks for a combination of basic signals, the ResultHandler uses the math module. The math module breaks the combination down into the basic signals, which the ResultHandler provides as described above, and calculates the combined signal from them. The combined signal is returned in the same way as a basic signal.
+
+Each returned signal contains the time axis and the signal values. It is labeled with the signal name and the simulation result it belongs to. The unit is derived from the signal name.
+
+## **Providing Data for pySignalScope and Visualization**
+The signals are returned directly in the data format of `pySignalScope`, so they are immediately available to the requester in memory.
+
+The visualization is done by the requester with the functions of `pySignalScope`. If a graphic is to be stored, the requester also does this using `pySignalScope`.
 
 ## **ResultHandler SDD Diagram**
+The request path is **User → SessionHandler → ResultHandler**. The diagram also shows the connections to `spicelib`, `pySignalScope`, the math module and the local storage.
 
 ![Program Flow](images/result_handler_sdd.png)
