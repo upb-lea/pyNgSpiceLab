@@ -1,15 +1,15 @@
 # **TriggerHandler: Software Design Document**
 
 ## **TriggerHandler: Software Design Overview**
-The TriggerHandler module takes care of the dynamic stopping of the simulation. It manages and defines the trigger conditions. The module provides a few standard types of conditions: a signal compared with a threshold, a signal crossing a level, and a statistic of a signal over a sliding time window. The user uses these types to define the trigger condition for a particular circuit configuration.
+The TriggerHandler module enables the dynamic stopping of a simulation. It manages and defines trigger conditions, so that a simulation can be terminated as soon as a defined condition becomes true. The module provides several standard condition types: a signal compared with a threshold, a signal crossing a level, and a statistic of a signal over a sliding time window. These types can be used to define the trigger condition for a particular circuit configuration.
 
 ## Description of the TriggerHandler
 
 The TriggerHandler module is a class that runs the trigger during a simulation. The class receives the simulation data from the ngspice_wrapper library and passes the data to the selected trigger condition. When the condition is satisfied, the class stops the simulation.
 
-The trigger conditions are not part of this class. Each type of trigger condition is its own class in the same module. All of these classes are derived from one common base class. Each derived class checks its own condition string and has its own evaluation function. The TriggerHandler uses this function to find out if the condition is satisfied.
+Each type of trigger condition is its own class in the same module. All of these classes are derived from one common base class. Each derived class checks its own condition string and has its own evaluation method. The TriggerHandler uses this method to find out if the condition is satisfied.
 
-The module also provides a function that selects the correct derived class for the trigger type given by the user and creates the trigger condition from it. SimulationHandler uses this function when the circuit is initialized, so an invalid trigger is found before the simulation starts.
+The module also provides a method that selects the correct derived class for a given trigger type and creates the trigger condition from it. The initialization method of these trigger conditions contains the validation logic for checking the trigger condition parameters. This method for selecting trigger condition makes it possible to check explicitly whether the trigger condition parameters are valid when initialized.
 
 ## Trigger Condition Definitions Structure
 
