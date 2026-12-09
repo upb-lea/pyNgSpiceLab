@@ -56,11 +56,13 @@ request = UserRequestDto(
             voltage_sources={"VHS1": "PULSE(0 6 40n 2n 2n 1.739290u 3.486580u)", "VLS1": "PULSE(0 6 1.803290u 2n 2n 1.703290u 3.486580u)"},
             sim_time_step="50n",
             sim_time="1000u",
-            trigger_condition=TriggerDto("sliding_window", "range(v(load), 0.000010) < 3.5")
-            # trigger_condition = TriggerDto("sliding_window", "range(v(load), 0.000010) < 0.2")
-            # trigger_condition = TriggerDto("crossing", "v(load) = 11 rising")
-            # trigger_condition = TriggerDto("threshold", "v(load) > 5")
-            # trigger_condition = TriggerDto("sliding_window", "avg(v(load), 0.000010) > 11")
+            # trigger_condition=TriggerDto("crossing", "v(load) * i(Rload) = 11 rising")
+            trigger_condition=TriggerDto("crossing", "v(load) ** 2 = 11 rising")
+            # trigger_condition=TriggerDto("sliding_window", "range(v(load), 0.000010) < 3.5")
+            # trigger_condition=TriggerDto("sliding_window", "range(v(load), 0.000010) < 0.2")
+            # trigger_condition=TriggerDto("crossing", "v(load) = 11 rising")
+            # trigger_condition=TriggerDto("threshold", "v(load) > 5")
+            # trigger_condition=TriggerDto("sliding_window", "avg(v(load), 0.000010) > 11")
         ),
         ConfigInfoDto(
             config_parameters={"rLoad": "8", "C2": "2u", "R1": "5.1"},
@@ -94,5 +96,5 @@ b = handler.load_run("test_circuit", 2)
 # print(handler.list_signals(a))     # the user sees what exists, then chooses
 # print(handler.list_signals(b))     # may differ from run a
 
-channels = handler.get_channels([(a, "V(dc_1)"), (a, "V(load)"), (a, "I(@L1[i])"), (b, "V(dc_1)"), (b, "V(load)")])
+channels = handler.get_channels([(a, "V(dc_1)"), (a, "V(load)"), (a, "I(@Rload[i])"), (b, "V(dc_1)"), (b, "V(load)")])
 Scope.plot_channels(channels)
