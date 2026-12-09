@@ -19,6 +19,7 @@ from typing import Callable, Dict, Type, List
 # own libraries
 from .ngspice_wrapper import NgspiceWrapper
 from .dtos import TriggerDto, TriggerTypeEnum
+from .math_handler import MathHandler
 
 # configure root logger
 logger = logging.getLogger(__name__)
@@ -47,31 +48,31 @@ class TriggerCondition(ABC):
         :raises ValueError: If the condition string is invalid
         """
         self.condition = condition
-        self._signal: str = ""
-        self._simulation_signal: str = ""
+        self._required_signals: tuple[str, ...] = ()
+        self._simulation_signals: dict[str, str] = {}
         self.validate()  # checks the trigger syntax and extracts the user-facing signal
-        self._validate_signal_name()  # resolves the signal name and checks whether it exists in the circuit
+        self._validate_signal_names()  # resolves the signal name and checks whether it exists in the circuit
 
     @property
     @abstractmethod
-    def signal(self) -> str:
+    def required_signals(self) -> tuple[str, ...]:
         """
-        Return the name of the simulation signal that the trigger observes.
+        Return the names of the simulation signals that the trigger observes.
 
-        :return: Name of the observed signal
-        :rtype: str
+        :return: Name of the observed signals
+        :rtype: tuple[str, ...]
         """
         pass
 
     @property
-    def simulation_signal(self) -> str:
+    def simulation_signals(self) -> dict[str, str]:
         """
-        Return the resolved ngspice simulation signal name.
+        Return the resolved ngspice simulation signals' name.
 
-        :return: Resolved simulation signal name.
-        :rtype: str
+        :return: Resolved simulation signals' name.
+        :rtype: dict[str, str]
         """
-        return self._simulation_signal
+        return self._simulation_signals
     
     def _resolve_signal_name(self, signal: str) -> str:
         """
@@ -103,20 +104,22 @@ class TriggerCondition(ABC):
 
         return f"@{name}[i]"
 
-    def _validate_signal_name(self) -> None:
+    def _validate_signal_names(self) -> None:
         """
         Resolve the trigger signal and check its availability in the circuit.
 
         :raises ValueError: If the signal is not available in the circuit.
         """
-        signal_name = self._resolve_signal_name(self._signal)
+        for signal in self._required_signals:
 
-        if signal_name not in self._available_signals:
-            raise ValueError(
-                f"Signal '{self._signal}' is not available in the circuit."
-            )
+            simulation_signal = self._resolve_signal_name(signal)
 
-        self._simulation_signal = signal_name
+            if simulation_signal not in self._available_signals:
+                raise ValueError(
+                    f"Signal '{signal}' is not available in the circuit."
+                )
+
+            self._simulation_signals[signal] = simulation_signal
 
     @abstractmethod
     def validate(self) -> None:
@@ -184,27 +187,28 @@ class ComparisonOperator(Enum):
 class ThresholdTrigger(TriggerCondition):
     """Trigger that fires when a signal compares true against a fixed threshold (e.g. 'v(out) > 1.5')."""
 
-    _signal: str  # name of the observed signal (lowercase)
+    _required_signals: tuple[str, ...]  # names of the observed signals (lowercase)
     _comparison: ComparisonOperator  # comparison operator parsed from the condition
     _threshold: float  # value the signal is compared against
+    _math_handler: MathHandler  # a math object to resolve signal expressions
 
     # Supported format of the trigger condition string: '<signal> <operator> <number>'
     _PATTERN = re.compile(
-        r"(?P<signal>[vi]\s*\(\s*[^()\s,]+\s*\)\s*)"  # signal name, e.g. v(out), i(r1)
+        r"(?P<expression>.+?)\s*"  # signal expression, e.g. v(out) * i(out)
         r"(?P<op>>=|<=|==|!=|>|<)\s*"  # comparison operator
         r"(?P<value>[-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*$",  # plain number, e.g. 3.3, -0.5, 1e-3
         re.IGNORECASE,
     )
 
     @property
-    def signal(self) -> str:
+    def required_signals(self) -> tuple[str, ...]:
         """
-        Return the name of the observed signal.
+        Return the names of the observed signals.
 
-        :return: Name of the observed signal
-        :rtype: str
+        :return: Names of the observed signals
+        :rtype: tuple[str, ...]
         """
-        return self._signal
+        return self._required_signals
 
     def validate(self) -> None:
         """
@@ -216,11 +220,16 @@ class ThresholdTrigger(TriggerCondition):
         if not pattern_match:
             raise ValueError(
                 f"Invalid threshold condition '{self.condition}'. "
-                "Supported format: '<signal> <operator> <number>', e.g. 'v(out) > 1.5'"
+                "Supported format: '<expression> <operator> <number>', e.g. 'v(out) > 1.5'"
             )
 
         # Extract signal names
-        self._signal = pattern_match["signal"].lower()  # SPICE is case-insensitive, normalize to lowercase
+        expression = pattern_match["expression"].lower()  # SPICE is case-insensitive, normalize to lowercase
+
+        # Create an object using the expression
+        self._math_handler = MathHandler(expression)
+
+        self._required_signals = self._math_handler.extract_signals()
 
         # The regex only lets valid symbols through
         self._comparison = ComparisonOperator(pattern_match["op"])  # type: ignore[call-arg]
@@ -237,7 +246,14 @@ class ThresholdTrigger(TriggerCondition):
         :return: True, if the comparison holds
         :rtype: bool
         """
-        return self._comparison(values[self._simulation_signal], self._threshold)
+        # Filter the required signal values from all the values
+        signal_values = {
+            signal: values[simulation_signal]
+            for signal, simulation_signal in self._simulation_signals.items()
+        }
+        expression_value = self._math_handler.evaluate(signal_values)
+
+        return self._comparison(expression_value, self._threshold)
 
 class CrossDirection(Enum):
     """Enum of the supported threshold crossing directions."""
@@ -250,14 +266,15 @@ class CrossDirection(Enum):
 class CrossingTrigger(TriggerCondition):
     """Trigger that fires when a signal crosses a threshold in the requested direction (e.g. 'v(out) = 1.5 rising')."""
 
-    _signal: str  # name of the observed signal (lowercase)
+    _required_signals: tuple[str, ...]  # the names of signals in the expression
     _threshold: float  # level the signal has to cross
     _direction: CrossDirection  # direction of the crossing that fires the trigger
     _prev: float | None  # previous sample, None until the first one arrives
+    _math_handler: MathHandler
 
-    # Supported format of the trigger condition string: '<signal> = <number> [rising|falling|cross]'
+    # Supported format of the trigger condition string: '<expression> = <number> [rising|falling|cross]'
     _PATTERN = re.compile(
-        r"(?P<signal>[vi]\s*\(\s*[^()\s,]+\s*\)\s*)\s*=\s*"  # signal name, e.g. v(out), i(r1)
+        r"(?P<expression>.+?)\s*=\s*"  # signal expression, e.g. v(out) * i(out)
         r"(?P<value>[-+]?\d*\.?\d+(?:e[-+]?\d+)?)"  # plain number, e.g. 3.3, -0.5, 1e-3
         r"(?:\s+(?P<direction>rising|falling|cross))?\s*$",  # optional direction, default: cross
         re.IGNORECASE,
@@ -275,14 +292,14 @@ class CrossingTrigger(TriggerCondition):
         self._prev = None  # no previous sample yet
 
     @property
-    def signal(self) -> str:
+    def required_signals(self) -> tuple[str, ...]:
         """
-        Return the name of the observed signal.
+        Return the names of the observed signal.
 
-        :return: Name of the observed signal
-        :rtype: str
+        :return: Names of the observed signal
+        :rtype: tuple[str, ...]
         """
-        return self._signal
+        return self._required_signals
 
     def validate(self) -> None:
         """
@@ -294,12 +311,16 @@ class CrossingTrigger(TriggerCondition):
         if not pattern_match:
             raise ValueError(
                 f"Invalid crossing condition '{self.condition}'. "
-                "Supported format: '<signal> = <number> [rising|falling|cross]', "
-                "e.g. 'v(out) = 1.5 rising'"
+                "Supported format: '<expression> = <number> [rising|falling|cross]', "
+                "e.g. 'v(out) * i(out) = 1.5 rising'"
             )
 
         # Extract signal names
-        self._signal = pattern_match["signal"].lower()  # SPICE is case-insensitive, normalize to lowercase
+        expression = pattern_match["expression"].lower()  # SPICE is case-insensitive, normalize to lowercase
+
+        self._math_handler = MathHandler(expression)
+
+        self._required_signals = self._math_handler.extract_signals()
 
         # The regex only lets valid numbers through
         self._threshold = float(pattern_match["value"])
@@ -317,14 +338,20 @@ class CrossingTrigger(TriggerCondition):
         :return: True, if a crossing in the configured direction occurred
         :rtype: bool
         """
-        value = values[self._simulation_signal]
+        # Filter the required signal values from all the values
+        signal_values = {
+            signal: values[simulation_signal]
+            for signal, simulation_signal in self._simulation_signals.items()
+        }        
+        expression_value = self._math_handler.evaluate(signal_values)
+
         # Store the current value and keep the previous one for the comparison
-        prev, self._prev = self._prev, value
+        prev, self._prev = self._prev, expression_value
         if prev is None:  # first sample: no crossing possible
             return False
 
-        rising = prev < self._threshold <= value
-        falling = prev > self._threshold >= value
+        rising = prev < self._threshold <= expression_value
+        falling = prev > self._threshold >= expression_value
 
         if self._direction is CrossDirection.RISING:
             return rising
@@ -342,7 +369,7 @@ class WindowStatistic(Enum):
 class SlidingWindowTrigger(TriggerCondition):
     """Trigger that fires when a statistic of a signal over a sliding time window compares true against a threshold (e.g. 'avg(v(out), 1e-5) > 3.0')."""
 
-    _signal: str  # name of the observed signal (lowercase)
+    _required_signals: tuple[str, ...]  # the names of signals in the expression
     _statistic: WindowStatistic  # statistic computed over the window
     _comparison: ComparisonOperator  # comparison operator parsed from the condition
     _threshold: float  # value the statistic is compared against
@@ -350,11 +377,12 @@ class SlidingWindowTrigger(TriggerCondition):
     _samples: deque[tuple[float, float]]  # (time, value) samples inside the window
     _integral: float  # running trapezoid integral over the samples
     _start_time: float | None  # simulation time of the first sample
+    _math_handler: MathHandler
 
     # Supported format of the trigger condition string: '<avg|range>(<signal>, <window_seconds>) <operator> <number>'
     _PATTERN = re.compile(
         r"^\s*(?P<stat>avg|range)\(\s*"  # statistic over the window
-        r"(?P<signal>[vi]\s*\(\s*[^()\s,]+\s*\))\s*,\s*"  # signal name, e.g. v(out), i(r1)
+        r"(?P<expression>.+?)\s*,\s*"  # signal expression, e.g. v(out) * i(out)
         r"(?P<window>\d*\.?\d+(?:e[-+]?\d+)?)\s*\)\s*"  # window length in seconds, e.g. 1e-5
         r"(?P<op>>=|<=|==|!=|>|<)\s*"  # comparison operator
         r"(?P<value>[-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*$",  # plain number, e.g. 3.3, -0.5, 1e-3
@@ -375,14 +403,14 @@ class SlidingWindowTrigger(TriggerCondition):
         self._start_time = None  # no sample yet
 
     @property
-    def signal(self) -> str:
+    def required_signals(self) -> tuple[str, ...]:
         """
-        Return the name of the observed signal.
+        Return the names of the observed signal.
 
-        :return: Name of the observed signal
-        :rtype: str
+        :return: Names of the observed signal
+        :rtype: tuple[str, ...]
         """
-        return self._signal
+        return self._required_signals
 
     def validate(self) -> None:
         """
@@ -394,7 +422,7 @@ class SlidingWindowTrigger(TriggerCondition):
         if not pattern_match:
             raise ValueError(
                 f"Invalid sliding window condition '{self.condition}'. "
-                "Supported format: '<avg|range>(<signal>, <window_seconds>) <operator> <number>', "
+                "Supported format: '<avg|range>(<expression>, <window_seconds>) <operator> <number>', "
                 "e.g. 'avg(v(out), 1e-5) > 3.0'"
             )
 
@@ -402,7 +430,9 @@ class SlidingWindowTrigger(TriggerCondition):
         self._statistic = WindowStatistic(pattern_match["stat"].lower())
 
         # Extract signal names
-        self._signal = pattern_match["signal"].lower()  # SPICE is case-insensitive, normalize to lowercase
+        expression = pattern_match["expression"].lower()  # SPICE is case-insensitive, normalize to lowercase
+        self._math_handler = MathHandler(expression)
+        self._required_signals = self._math_handler.extract_signals()
 
         # The regex only lets valid numbers through
         self._window = float(pattern_match["window"])
@@ -422,7 +452,14 @@ class SlidingWindowTrigger(TriggerCondition):
         :return: True, if a full window has elapsed and the comparison holds
         :rtype: bool
         """
-        t, v = values["time"], values[self._simulation_signal]
+        # Filter the required signal values from all the values
+        signal_values = {
+            signal: values[simulation_signal]
+            for signal, simulation_signal in self._simulation_signals.items()
+        }        
+        expression_value = self._math_handler.evaluate(signal_values)
+
+        t, v = values["time"], expression_value
         if self._start_time is None:
             self._start_time = t
 
@@ -500,16 +537,16 @@ class TriggerHandler:
         if self._is_triggered or self._signal_missing:
             return
 
-        signal_name = self._trigger_condition.simulation_signal
+        signal_names = self._trigger_condition.simulation_signals
 
         # Check whether ngspice actually provides the signal during simulation
         if not self._signal_checked:
             self._signal_checked = True
-
-            if signal_name not in values:
-                self._signal_missing = True
-                self._warn_signal_not_found(signal_name, values)
-                return
+            for signal_name in signal_names.values():
+                if signal_name not in values:
+                    self._signal_missing = True
+                    self._warn_signal_not_found(signal_name, values)
+                    return
 
         if self._trigger_condition.evaluate(values):
             self._is_triggered = True
