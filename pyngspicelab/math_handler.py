@@ -8,14 +8,13 @@ and evaluates expressions using supplied simulation signal values.
 # Python libraries
 import ast
 import math
-from typing import Mapping
-
+from typing import Callable, Mapping
 
 class MathHandler:
     """Parses, validates and evaluates a mathematical expression."""
 
     # Supported mathematical functions
-    _FUNCTIONS = {
+    _FUNCTIONS: dict[str, Callable[[float], float]] = {
         "sqrt": math.sqrt,
         "abs": abs,
     }
@@ -39,15 +38,18 @@ class MathHandler:
         except SyntaxError as error:
             raise ValueError("Invalid mathematical expression.") from error
 
-        self._required_signals: set[str] = set()
+        self._required_signals: tuple[str, ...] = ()
+
+        # A local set while extracting unique signals.
+        required_signals: set[str] = set()
 
         # Validate the expression and extract its signal dependencies.
         self._validate_node(
             self._expression_tree.body,
-            self._required_signals,
+            required_signals,
         )
 
-        self._required_signals = tuple(sorted(self._required_signals))
+        self._required_signals = tuple(sorted(required_signals))
 
     @property
     def expression(self) -> str:
@@ -178,6 +180,9 @@ class MathHandler:
         :raises ValueError: If the node cannot be evaluated.
         """
         if isinstance(node, ast.Constant):
+            if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+                raise ValueError("Only numeric constants are supported.")
+
             return float(node.value)
 
         if isinstance(node, ast.BinOp):
@@ -193,7 +198,7 @@ class MathHandler:
             if isinstance(node.op, ast.Div):
                 return left / right
             if isinstance(node.op, ast.Pow):
-                return left**right
+                return float(left**right)
 
         if isinstance(node, ast.UnaryOp):
             value = self._evaluate_node(node.operand, signal_values)
@@ -204,6 +209,9 @@ class MathHandler:
                 return value
 
         if isinstance(node, ast.Call):
+            if not isinstance(node.func, ast.Name):
+                raise ValueError("Unsupported function call.")
+
             function = node.func.id
 
             if function in self._FUNCTIONS:
@@ -211,8 +219,9 @@ class MathHandler:
                     node.args[0],
                     signal_values,
                 )
-                return self._FUNCTIONS[function](argument)
-
+                result = self._FUNCTIONS[function](argument)
+                return float(result)
+            
             signal_name = self._get_signal_name(node)
             return float(signal_values[signal_name])
 
@@ -231,6 +240,9 @@ class MathHandler:
         :rtype: str
         :raises ValueError: If the signal name is invalid.
         """
+        if not isinstance(node.func, ast.Name):
+            raise ValueError("Invalid signal expression.")
+
         function = node.func.id
         argument = node.args[0]
 
